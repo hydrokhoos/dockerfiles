@@ -27,50 +27,62 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      
+
       - name: Login to DockerHub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      - name: Determine changed Dockerfile
-        id: changed-file
+      - name: Determine target image
+        id: target
+        shell: bash
         run: |
-          if [ $(git diff --name-only HEAD~1 HEAD | grep 'Dockerfile') == "ndn-all/Dockerfile" ]; then
-            echo "dockerfile=ndn-all/Dockerfile" >> $GITHUB_OUTPUT
-            echo "image=hydrokhoos/ndn-all" >> $GITHUB_OUTPUT
-          elif [ $(git diff --name-only HEAD~1 HEAD | grep 'Dockerfile') == "ipfs-test/Dockerfile" ]; then
-            echo "dockerfile=ipfs-test/Dockerfile" >> $GITHUB_OUTPUT
-            echo "image=hydrokhoos/ipfs-test" >> $GITHUB_OUTPUT
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            IMAGE_NAME="${{ github.event.inputs.image_to_build }}"
           else
-            echo "dockerfile=${{ github.event.inputs.image_to_build }}/Dockerfile" >> $GITHUB_OUTPUT
-            echo "image=hydrokhoos/${{ github.event.inputs.image_to_build }}" >> $GITHUB_OUTPUT
+            CHANGED_FILE="$(git diff --name-only HEAD~1 HEAD | grep -E '^(ndn-all|ipfs-test|gen-cid)/Dockerfile$' | head -n1)"
+            case "$CHANGED_FILE" in
+              ndn-all/Dockerfile)
+                IMAGE_NAME="ndn-all"
+                ;;
+              ipfs-test/Dockerfile)
+                IMAGE_NAME="ipfs-test"
+                ;;
+              gen-cid/Dockerfile)
+                IMAGE_NAME="gen-cid"
+                ;;
+              *)
+                echo "No target Dockerfile detected"
+                exit 1
+                ;;
+            esac
           fi
+
+          echo "dockerfile=${IMAGE_NAME}/Dockerfile" >> "$GITHUB_OUTPUT"
+          echo "image=hydrokhoos/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Generate date
         id: gen-date
         run: |
           DATE=$(date '+%Y%m%d%H%M')
-          echo "date=$DATE" >> $GITHUB_OUTPUT
+          echo "date=$DATE" >> "$GITHUB_OUTPUT"
 
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: |
-            ${{ steps.changed-file.outputs.image }}
+          images: ${{ steps.target.outputs.image }}
           tags: |
-            # type=schedule,pattern={{date 'YYYYMMDD-hhmm' tz='Asia/Tokyo'}}
             type=raw,value=latest
             type=raw,value=${{ steps.gen-date.outputs.date }}
-      
+
       - name: Build and Push Docker Image
-        if: steps.changed-file.outputs.dockerfile != '' || github.event.inputs.image_to_build != ''
         uses: docker/build-push-action@v5
         with:
-          file: ${{ steps.changed-file.outputs.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          context: .
+          file: ${{ steps.target.outputs.dockerfile }}
+          platforms: linux/amd64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
