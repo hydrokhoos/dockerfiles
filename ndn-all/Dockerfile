@@ -65,4 +65,4 @@ RUN git clone https://github.com/named-data/ndn-traffic-generator.git
 RUN cd ndn-traffic-generator && \
   ./waf configure && \
   ./waf && \
-  ./waf install
+  sudo ./waf install
