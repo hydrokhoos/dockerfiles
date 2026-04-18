@@ -1,3 +1,5 @@
+name: Build and Push Docker Images
+
 on:
   push:
     paths:
@@ -15,21 +17,29 @@ on:
           - ipfs-test
           - gen-cid
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 2
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to DockerHub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
@@ -38,10 +48,12 @@ jobs:
         id: target
         shell: bash
         run: |
+          set -euo pipefail
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             IMAGE_NAME="${{ github.event.inputs.image_to_build }}"
           else
-            CHANGED_FILE="$(git diff --name-only HEAD~1 HEAD | grep -E '^(ndn-all|ipfs-test|gen-cid)/Dockerfile$' | head -n1)"
+            CHANGED_FILE="$(git diff --name-only HEAD~1 HEAD | grep -E '^(ndn-all|ipfs-test|gen-cid)/Dockerfile$' | head -n1 || true)"
             case "$CHANGED_FILE" in
               ndn-all/Dockerfile)
                 IMAGE_NAME="ndn-all"
@@ -64,13 +76,14 @@ jobs:
 
       - name: Generate date
         id: gen-date
+        shell: bash
         run: |
-          DATE=$(date '+%Y%m%d%H%M')
+          DATE=$(TZ=Asia/Tokyo date '+%Y%m%d%H%M')
           echo "date=$DATE" >> "$GITHUB_OUTPUT"
 
       - name: Docker meta
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ steps.target.outputs.image }}
           tags: |
@@ -78,11 +91,11 @@ jobs:
             type=raw,value=${{ steps.gen-date.outputs.date }}
 
       - name: Build and Push Docker Image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ steps.target.outputs.dockerfile }}
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
