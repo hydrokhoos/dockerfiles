@@ -59,3 +59,10 @@ RUN cd ndn-svs && \
   sudo ./waf install && \
   ./waf configure --enable-static --disable-shared --with-examples && \
   ./waf
+
+# ndn-traffic-generator
+RUN git clone https://github.com/named-data/ndn-traffic-generator.git
+RUN cd ndn-traffic-generator && \
+  ./waf configure && \
+  ./waf && \
+  ./waf install
