@@ -1,15 +1,30 @@
-name: Build and Push Docker Images
+name: Build and Publish Docker Images
 
 on:
   push:
+    branches:
+      - main
     paths:
-      - 'ndn-all/Dockerfile'
-      - 'ipfs-test/Dockerfile'
-      - 'gen-cid/Dockerfile'
+      - '.github/workflows/docker-image.yml'
+      - '.github/scripts/detect-images.sh'
+      - 'ndn-all/**'
+      - 'ipfs-test/**'
+      - 'gen-cid/**'
+      - 'tests/**'
+      - 'Makefile'
+  pull_request:
+    paths:
+      - '.github/workflows/docker-image.yml'
+      - '.github/scripts/detect-images.sh'
+      - 'ndn-all/**'
+      - 'ipfs-test/**'
+      - 'gen-cid/**'
+      - 'tests/**'
+      - 'Makefile'
   workflow_dispatch:
     inputs:
       image_to_build:
-        description: 'Select the Docker image to build'
+        description: Select the Docker image to build
         required: true
         type: choice
         options:
@@ -17,85 +32,122 @@ on:
           - ipfs-test
           - gen-cid
 
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-images-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PUBLISH_IMAGE: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
 
 jobs:
-  build-and-push:
+  changes:
+    name: Detect changed images
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
+    outputs:
+      images: ${{ steps.detect.outputs.images }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Detect images
+        id: detect
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DISPATCH_IMAGE: ${{ inputs.image_to_build }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            images="$(jq -cn --arg image "${DISPATCH_IMAGE}" '[ $image ]')"
+          else
+            head_sha="$(git rev-parse HEAD)"
+            if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+              base_sha="${PR_BASE_SHA}"
+            else
+              base_sha="${BEFORE_SHA}"
+            fi
+
+            if [[ ! "${base_sha}" =~ ^[0-9a-f]{40}$ ]] ||
+               [[ "${base_sha}" == "0000000000000000000000000000000000000000" ]] ||
+               ! git cat-file -e "${base_sha}^{commit}"; then
+              git diff-tree --root --no-commit-id --name-only -r "${head_sha}" > changed-files.txt
+            else
+              git diff --name-only "${base_sha}" "${head_sha}" > changed-files.txt
+            fi
+
+            images="$(.github/scripts/detect-images.sh < changed-files.txt)"
+          fi
+
+          echo "Building: ${images}"
+          echo "images=${images}" >> "${GITHUB_OUTPUT}"
+
+  quality:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Run tests
+        run: make test
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs:
+      - changes
+      - quality
+    if: ${{ needs.changes.outputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
 
-      - name: Login to DockerHub
-        uses: docker/login-action@v4
+      - name: Login to Docker Hub
+        if: ${{ env.PUBLISH_IMAGE == 'true' }}
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      - name: Determine target image
-        id: target
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            IMAGE_NAME="${{ github.event.inputs.image_to_build }}"
-          else
-            CHANGED_FILE="$(git diff --name-only HEAD~1 HEAD | grep -E '^(ndn-all|ipfs-test|gen-cid)/Dockerfile$' | head -n1 || true)"
-            case "$CHANGED_FILE" in
-              ndn-all/Dockerfile)
-                IMAGE_NAME="ndn-all"
-                ;;
-              ipfs-test/Dockerfile)
-                IMAGE_NAME="ipfs-test"
-                ;;
-              gen-cid/Dockerfile)
-                IMAGE_NAME="gen-cid"
-                ;;
-              *)
-                echo "No target Dockerfile detected"
-                exit 1
-                ;;
-            esac
-          fi
-
-          echo "dockerfile=${IMAGE_NAME}/Dockerfile" >> "$GITHUB_OUTPUT"
-          echo "image=hydrokhoos/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
-
-      - name: Generate date
-        id: gen-date
-        shell: bash
-        run: |
-          DATE=$(TZ=Asia/Tokyo date '+%Y%m%d%H%M')
-          echo "date=$DATE" >> "$GITHUB_OUTPUT"
-
-      - name: Docker meta
+      - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6
         with:
-          images: ${{ steps.target.outputs.image }}
+          images: hydrokhoos/${{ matrix.image }}
           tags: |
-            type=raw,value=latest
-            type=raw,value=${{ steps.gen-date.outputs.date }}
+            type=sha,format=long
+            type=raw,value=latest,enable=${{ env.PUBLISH_IMAGE }}
+            type=raw,value={{date 'YYYYMMDDHHmm' tz='Asia/Tokyo'}},enable=${{ env.PUBLISH_IMAGE }}
 
-      - name: Build and Push Docker Image
-        uses: docker/build-push-action@v7
+      - name: Build and optionally publish
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
         with:
           context: .
-          file: ${{ steps.target.outputs.dockerfile }}
+          file: ${{ matrix.image }}/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ env.PUBLISH_IMAGE == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          provenance: mode=max
+          sbom: true

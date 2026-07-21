@@ -1,29 +1,41 @@
-FROM ubuntu:22.04
+# syntax=docker/dockerfile:1.7
 
-# Copy start script
-COPY ipfs-test/src/ /src/
-RUN chmod +x /src/start.sh
+FROM ipfs/kubo:v0.39.0@sha256:41ad6d8c6ecaa3ba163d808a59679fa63cc44b50547179cef391d27a028d005e AS kubo
 
-RUN apt-get update
-RUN apt-get install -y iproute2 wget make git iputils-ping inetutils-traceroute bc
+FROM ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
 
-# Install Go
-RUN wget https://go.dev/dl/go1.22.2.linux-amd64.tar.gz
-RUN tar -C /usr/local -xzf go1.22.2.linux-amd64.tar.gz
-RUN rm go1.22.2.linux-amd64.tar.gz
-ENV PATH=$PATH:/usr/local/go/bin
+ARG DEBIAN_FRONTEND=noninteractive
 
-# Validate Go installation
-RUN go version
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bc \
+    ca-certificates \
+    iproute2 \
+    iputils-ping \
+    tini \
+    traceroute \
+    util-linux \
+  && rm -rf /var/lib/apt/lists/*
 
-# Install Kubo (formerly IPFS)
-RUN wget https://dist.ipfs.tech/kubo/v0.28.0/kubo_v0.28.0_linux-amd64.tar.gz
-RUN tar -xvzf kubo_v0.28.0_linux-amd64.tar.gz
-RUN cd kubo && bash install.sh
-RUN rm -rf kubo kubo_v0.28.0_linux-amd64.tar.gz
+RUN groupadd --gid 10001 ipfs \
+  && useradd --uid 10001 --gid ipfs --create-home --home-dir /home/ipfs \
+    --shell /usr/sbin/nologin ipfs \
+  && mkdir -p /data/ipfs \
+  && chown ipfs:ipfs /data/ipfs
 
-# Validate Kubo (IPFS) installation
+COPY --from=kubo /usr/local/bin/ipfs /usr/local/bin/ipfs
+COPY --chmod=0755 ipfs-test/src/start.sh /usr/local/bin/start-ipfs-test
+
 RUN ipfs --version
 
-# Set the entry point
-ENTRYPOINT ["/bin/sh", "/src/start.sh"]
+ENV HOME=/home/ipfs \
+    IPFS_PATH=/data/ipfs \
+    XDG_CONFIG_HOME=/home/ipfs/.config
+
+VOLUME ["/data/ipfs"]
+EXPOSE 4001/tcp 4001/udp 5001/tcp 8080/tcp
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ipfs --api=/ip4/127.0.0.1/tcp/5001 id >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-ipfs-test"]
