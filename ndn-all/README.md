@@ -23,7 +23,7 @@ The previous image remains available as `hydrokhoos/ndn-all:202604291515@sha256:
 
 ## Development snapshot (2026-12-12)
 
-The snapshot uses Ubuntu 26.04 LTS and pins each NDN project's default branch to a commit. This includes the development versions of NFD, ndn-cxx, NLSR, PSync, python-ndn, ndn-svs and ndn-tools. ndn-traffic-generator already used its newest upstream commit. Ubuntu packages and Python dependencies are resolved at build time. To build from the repository root:
+The snapshot uses Ubuntu 24.04 LTS and pins each NDN project's default branch to a commit. This includes the development versions of NFD, ndn-cxx, NLSR, PSync, python-ndn, ndn-svs and ndn-tools. ndn-traffic-generator already used its newest upstream commit. Ubuntu packages and Python dependencies are resolved at build time. To build from the repository root:
 
 ```bash
 docker build --pull -f ndn-all/Dockerfile.ndnget -t ndn-all:dev-20261212 .
