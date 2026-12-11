@@ -1,0 +1,30 @@
+name: Inspect installed ndn-all packages
+on:
+  push:
+    branches: ['audit/ndn-all-r1-packages']
+    paths: ['.github/workflows/inspect-ndn-all-r1.yml']
+permissions: {}
+jobs:
+  inspect:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Compare installed packages with upstream indexes
+        run: |
+          docker run --rm -i hydrokhoos/ndn-all:nfd24.07-r1@sha256:22a6cf71aba4deac88305f36627f566590e25e72efb46186e61a735de47aee1c bash -eu <<'AUDIT'
+          dpkg --print-architecture
+          apt-get update -qq
+          /usr/bin/python3 - <<'PY'
+          import apt, json
+          upgrades = []
+          for pkg in apt.Cache():
+              if pkg.is_installed and pkg.is_upgradable:
+                  upgrades.append((pkg.name, pkg.installed.version, pkg.candidate.version, sorted({origin.archive for origin in pkg.candidate.origins})))
+          print("APT_UPGRADES=" + json.dumps(upgrades))
+          PY
+          python -m pip list --outdated --format=json --disable-pip-version-check > /tmp/outdated.json
+          echo "PIP_UPGRADES=$(cat /tmp/outdated.json)"
+          python -m pip check
+          AUDIT
