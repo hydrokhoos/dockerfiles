@@ -24,8 +24,9 @@ jobs:
           docker run --rm -i --network none ndn-all:check bash -eu <<'SMOKE'
           test "$(readlink -f "$(command -v ndncatchunks)")" = "$(command -v ndnget)"
           test "$(readlink -f "$(command -v ndnputchunks)")" = "$(command -v ndnserve)"
-          test "$(pkg-config --modversion libndn-cxx)" = 0.9.0
-          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; assert version("python-ndn") == "0.5.2"'
+          pkg-config --atleast-version=0.9.0 libndn-cxx
+          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; print(version("python-ndn"))'
+          python -m pip check
           ndnsec key-gen /ndn-all/ci >/dev/null
           nfd &
           for i in {1..30}; do

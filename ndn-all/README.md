@@ -21,21 +21,21 @@ The `nfd24.07-r1` release uses NFD 24.07 and ndn-cxx 0.9.0 on Linux amd64 and ar
 
 The previous image remains available as `hydrokhoos/ndn-all:202604291515@sha256:6b64d05e5e2e2440453235b7045746120599b4a11b1290d7b3d24d95c0dc581f`.
 
-## ndnget and ndnserve
+## Development snapshot (2026-12-12)
 
-The published `nfd24.07-r1` image includes ndn-tools 24.07 (`ndncatchunks` and `ndnputchunks`). To use the newer command names, build the variant from the repository root:
+The snapshot uses Ubuntu 26.04 LTS and pins each NDN project's default branch to a commit. This includes the development versions of NFD, ndn-cxx, NLSR, PSync, python-ndn, ndn-svs and ndn-tools. ndn-traffic-generator already used its newest upstream commit. Ubuntu packages and Python dependencies are resolved at build time. To build from the repository root:
 
 ```bash
-docker build -f ndn-all/Dockerfile.ndnget -t ndn-all:ndnget .
+docker build --pull -f ndn-all/Dockerfile.ndnget -t ndn-all:dev-20261212 .
 ```
 
-This variant uses the same NFD and ndn-cxx as `nfd24.07-r1`, with ndn-tools pinned to [65e2bfa4](https://github.com/named-data/ndn-tools/commit/65e2bfa4ecae6062da3a55e9514e679ea34418eb). With NFD running and a route to the producer, run these commands in separate terminals:
+The newer python-ndn application API and NLSR Name LSA format may require changes in existing experiments. Use matching NLSR versions across routers. The snapshot includes ndn-svs with SVS v3 support. For experiments that need the old APIs, use the published r1 digest above.
+
+With NFD running and a route to the producer, use separate producer and consumer terminals:
 
 ```bash
-# Producer
 ndnserve /lab/file < input.bin
-# Consumer
 ndnget /lab/file > received.bin
 ```
 
-The upstream installation also provides the older command names as symbolic links.
+ndn-tools also installs compatibility links for `ndnputchunks` and `ndncatchunks`.
