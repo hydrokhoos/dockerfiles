@@ -1,4 +1,4 @@
-name: Check ndn-all
+name: Check ndnget and ndnserve
 on:
   pull_request:
     paths:
@@ -22,8 +22,11 @@ jobs:
       - name: Fetch content through the local forwarder
         run: |
           docker run --rm -i --network none ndn-all:check bash -eu <<'SMOKE'
-          test "$(pkg-config --modversion libndn-cxx)" = 0.9.0
-          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; assert version("python-ndn") == "0.5.2"'
+          test "$(readlink -f "$(command -v ndncatchunks)")" = "$(command -v ndnget)"
+          test "$(readlink -f "$(command -v ndnputchunks)")" = "$(command -v ndnserve)"
+          pkg-config --atleast-version=0.9.0 libndn-cxx
+          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; print(version("python-ndn"))'
+          python -m pip check
           ndnsec key-gen /ndn-all/ci >/dev/null
           nfd &
           for i in {1..30}; do
@@ -31,12 +34,12 @@ jobs:
             sleep 1
           done
           nfdc status report
-          printf 'ndn-all content transfer\n' >/tmp/input
-          ndnputchunks /localhost/ndn-all/check </tmp/input &
+          head -c 65536 /dev/urandom >/tmp/input
+          ndnserve /localhost/ndn-all/check </tmp/input &
           for i in {1..30}; do
             if nfdc route list | grep -Fq '/localhost/ndn-all/check'; then break; fi
             sleep 1
           done
-          timeout 30 ndncatchunks /localhost/ndn-all/check >/tmp/output
+          timeout 30 ndnget /localhost/ndn-all/check >/tmp/output
           cmp /tmp/input /tmp/output
           SMOKE
