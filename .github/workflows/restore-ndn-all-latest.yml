@@ -1,0 +1,36 @@
+name: Restore previous ndn-all latest index
+on:
+  push:
+    branches: ['maintenance/restore-ndn-all-latest-20261212']
+    paths: ['.github/workflows/restore-ndn-all-latest.yml']
+permissions:
+  contents: read
+concurrency: promote-ndn-all-r1
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Restore latest only if it still points to the promoted image
+        shell: bash
+        env:
+          IMAGE: hydrokhoos/ndn-all
+          PREVIOUS: sha256:6b64d05e5e2e2440453235b7045746120599b4a11b1290d7b3d24d95c0dc581f
+          PROMOTED: sha256:22a6cf71aba4deac88305f36627f566590e25e72efb46186e61a735de47aee1c
+        run: |
+          set -euo pipefail
+          digest() {
+            docker buildx imagetools inspect "$IMAGE:$1" | awk '$1 == "Digest:" {print $2}'
+          }
+          test "$(digest 202604291515)" = "$PREVIOUS"
+          current=$(digest latest)
+          if [ "$current" != "$PREVIOUS" ]; then
+            test "$current" = "$PROMOTED"
+            docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$PREVIOUS"
+          fi
+          test "$(digest latest)" = "$PREVIOUS"
+          docker buildx imagetools inspect "$IMAGE:latest"
