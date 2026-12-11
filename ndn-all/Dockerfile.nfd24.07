@@ -22,7 +22,7 @@ RUN set -eu; \
         cd "/$project"; \
         git checkout --detach "$revision"; \
         git submodule update --init --recursive; \
-        ./waf configure; \
+        ./waf configure --libdir=/usr/local/lib; \
         ./waf build -j"$BUILD_JOBS"; \
         ./waf install -j"$BUILD_JOBS"; \
         ldconfig; \
@@ -38,5 +38,5 @@ RUN set -eu; \
 RUN cp /usr/local/etc/ndn/nfd.conf.sample /usr/local/etc/ndn/nfd.conf \
     && mkdir -p /var/lib/nlsr \
     && cd /ndn-svs \
-    && ./waf configure --enable-static --disable-shared --with-examples \
+    && ./waf configure --libdir=/usr/local/lib --enable-static --disable-shared --with-examples \
     && ./waf build -j"$BUILD_JOBS"
