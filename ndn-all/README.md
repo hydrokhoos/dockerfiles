@@ -26,7 +26,7 @@ The previous image remains available as `hydrokhoos/ndn-all:202604291515@sha256:
 The snapshot uses Ubuntu 24.04 LTS and pins each NDN project's default branch to a commit. This includes the development versions of NFD, ndn-cxx, NLSR, PSync, python-ndn, ndn-svs and ndn-tools. ndn-traffic-generator already used its newest upstream commit. Ubuntu packages and Python dependencies are resolved at build time. To build from the repository root:
 
 ```bash
-docker build --pull -f ndn-all/Dockerfile.ndnget -t ndn-all:dev-20261212 .
+docker build --pull -f ndn-all/Dockerfile -t ndn-all:dev-20261212 .
 ```
 
 The newer python-ndn application API and NLSR Name LSA format may require changes in existing experiments. Use matching NLSR versions across routers. The snapshot includes ndn-svs with SVS v3 support. For experiments that need the old APIs, use the published r1 digest above.
