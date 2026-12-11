@@ -87,7 +87,7 @@ jobs:
         with:
           images: ${{ steps.target.outputs.image }}
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.target.outputs.image != 'hydrokhoos/ndn-all' }}
             type=raw,value=${{ steps.gen-date.outputs.date }}
 
       - name: Build and Push Docker Image
