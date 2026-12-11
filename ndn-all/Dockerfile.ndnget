@@ -1,0 +1,11 @@
+FROM hydrokhoos/ndn-all:nfd24.07-r1@sha256:22a6cf71aba4deac88305f36627f566590e25e72efb46186e61a735de47aee1c
+
+# This upstream revision provides ndnget and ndnserve, plus links for the old names.
+ARG BUILD_JOBS=2
+RUN cd /ndn-tools \
+    && ./waf distclean \
+    && git fetch origin 65e2bfa4ecae6062da3a55e9514e679ea34418eb \
+    && git checkout --detach 65e2bfa4ecae6062da3a55e9514e679ea34418eb \
+    && ./waf configure --libdir=/usr/local/lib \
+    && ./waf build -j"$BUILD_JOBS" \
+    && ./waf install -j"$BUILD_JOBS"
