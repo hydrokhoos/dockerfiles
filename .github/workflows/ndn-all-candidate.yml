@@ -1,0 +1,42 @@
+name: Check ndn-all candidate
+on:
+  pull_request:
+    paths:
+      - 'ndn-all/Dockerfile.nfd24.07'
+      - '.github/workflows/ndn-all-candidate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build candidate
+        run: docker build -f ndn-all/Dockerfile.nfd24.07 -t ndn-all:check .
+      - name: Fetch content through the local forwarder
+        run: |
+          docker run --rm -i --network none ndn-all:check bash -eu <<'SMOKE'
+          test "$(pkg-config --modversion libndn-cxx)" = 0.9.0
+          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; assert version("python-ndn") == "0.5.2"'
+          ndnsec key-gen /ndn-all/ci >/dev/null
+          nfd &
+          for i in {1..30}; do
+            if nfdc status report >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          nfdc status report
+          printf 'ndn-all content transfer\n' >/tmp/input
+          ndnputchunks /localhost/ndn-all/check </tmp/input &
+          for i in {1..30}; do
+            if nfdc route list | grep -Fq '/localhost/ndn-all/check'; then break; fi
+            sleep 1
+          done
+          timeout 30 ndncatchunks /localhost/ndn-all/check >/tmp/output
+          cmp /tmp/input /tmp/output
+          SMOKE
