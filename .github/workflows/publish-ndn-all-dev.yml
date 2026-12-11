@@ -1,0 +1,113 @@
+name: Publish ndn-all dev-20261212
+on:
+  push:
+    branches: ['publish/dev-20261212']
+    paths: ['.github/workflows/publish-ndn-all-dev.yml']
+
+permissions:
+  contents: read
+concurrency: publish-ndn-all-dev
+
+env:
+  IMAGE: hydrokhoos/ndn-all
+  TAG: dev-20261212
+  SOURCE_REVISION: 830edf558727d344650fd2d87f98856b14e8c979
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Build and push the native image by digest
+        run: |
+          docker buildx build --file ndn-all/Dockerfile \
+            --platform linux/${{ matrix.arch }} --provenance=false \
+            --label "org.opencontainers.image.revision=$SOURCE_REVISION" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/build.json" .
+          digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/build.json")
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$digest" > "$RUNNER_TEMP/digests/${{ matrix.arch }}"
+          docker pull "$IMAGE@$digest"
+          docker tag "$IMAGE@$digest" ndn-all:check
+      - name: Fetch content through the local forwarder
+        run: |
+          docker run --rm -i --network none ndn-all:check bash -eu <<'SMOKE'
+          test "$(readlink -f "$(command -v ndncatchunks)")" = "$(command -v ndnget)"
+          test "$(readlink -f "$(command -v ndnputchunks)")" = "$(command -v ndnserve)"
+          pkg-config --atleast-version=0.9.0 libndn-cxx
+          python -c 'from ndn.app import NDNApp; from importlib.metadata import version; print(version("python-ndn"))'
+          python -m pip check
+          ndnsec key-gen /ndn-all/ci >/dev/null
+          nfd &
+          for i in {1..30}; do
+            if nfdc status report >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          nfdc status report
+          head -c 65536 /dev/urandom >/tmp/input
+          ndnserve /localhost/ndn-all/check </tmp/input &
+          for i in {1..30}; do
+            if nfdc route list | grep -Fq '/localhost/ndn-all/check'; then break; fi
+            sleep 1
+          done
+          timeout 30 ndnget /localhost/ndn-all/check >/tmp/output
+          cmp /tmp/input /tmp/output
+          SMOKE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Publish the candidate index
+        run: |
+          digest() { docker buildx imagetools inspect "$IMAGE:$1" | awk '$1 == "Digest:" {print $2}'; }
+          latest_before=$(digest latest)
+          r1_before=$(digest nfd24.07-r1)
+          [[ "$latest_before" =~ ^sha256:[0-9a-f]{64}$ && "$r1_before" =~ ^sha256:[0-9a-f]{64}$ ]]
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "https://hub.docker.com/v2/namespaces/hydrokhoos/repositories/ndn-all/tags/$TAG")
+          if [ "$status" != 404 ]; then
+            echo "Expected a new candidate tag, Docker Hub returned HTTP $status" >&2
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$TAG" \
+            "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
+          docker buildx imagetools inspect "$IMAGE:$TAG"
+          docker buildx imagetools inspect "$IMAGE:$TAG" --raw | jq -e \
+            --arg amd "$(cat digests/amd64)" --arg arm "$(cat digests/arm64)" \
+            '[.manifests[] | [.platform.os, .platform.architecture, .digest]] | sort == [["linux","amd64",$amd],["linux","arm64",$arm]]'
+          test "$(digest latest)" = "$latest_before"
+          test "$(digest nfd24.07-r1)" = "$r1_before"
+          echo "latest=$latest_before nfd24.07-r1=$r1_before"
